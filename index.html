@@ -4,9 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#090a10" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <title>Réflèche 💡</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💡</text></svg>" />
+  <link rel="icon" type="image/png" href="https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f4a1.png" />
+  <link rel="apple-touch-icon" href="https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f4a1.png" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     :root {
@@ -81,14 +83,14 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
     }
 
     .brand {
       display: flex;
       align-items: center;
-      gap: 8px;
-      font-size: 20px;
+      gap: 7px;
+      font-size: 19px;
       font-weight: 800;
       letter-spacing: 0.4px;
       color: var(--text);
@@ -98,7 +100,7 @@
     .header-right {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
     }
 
     .theme-dots {
@@ -294,7 +296,6 @@
       flex-shrink: 0;
     }
 
-    /* Encadré plus foncé pour les réponses dans l'onglet Réponses */
     .answer-dark-box {
       background: var(--surface-dark);
       border: 1px solid #1d2236;
@@ -531,6 +532,7 @@
 <header>
   <div class="brand">💡 Réflèche</div>
   <div class="header-right">
+    <button id="installAppBtn" class="btn btn-neon btn-sm" style="display:none;" onclick="promptInstallApp()">📲 Installer</button>
     <div class="theme-dots" title="Couleur néon">
       <button class="theme-dot active" data-t="synthwave" style="background:#00f5d4;" onclick="setTheme('synthwave')"></button>
       <button class="theme-dot" data-t="phosphor" style="background:#39ff14;" onclick="setTheme('phosphor')"></button>
@@ -562,22 +564,45 @@
 
   const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-  let currentUser = null;      // Auth user
-  let currentProfile = null;   // Row dans public.profiles
+  let currentUser = null;
+  let currentProfile = null;
   let currentTheme = localStorage.getItem("refleche_theme") || "synthwave";
   let activeTab = "questionnaires";
   let responseFilter = "all";
-  let authMode = "login";      // 'login' | 'signup'
+  let authMode = "login";
 
   let templates = [];
   let submissions = [];
   let friendships = [];
-  let profilesMap = {};        // id -> profile
+  let profilesMap = {};
   let pendingReplyContext = null;
+  let deferredInstallPrompt = null;
 
   setTheme(currentTheme);
+
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {});
+  }
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    const btn = document.getElementById("installAppBtn");
+    if (btn) btn.style.display = "inline-flex";
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    const btn = document.getElementById("installAppBtn");
+    if (btn) btn.style.display = "none";
+  });
+
+  async function promptInstallApp() {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    document.getElementById("installAppBtn").style.display = "none";
   }
 
   function setTheme(themeName) {
@@ -642,9 +667,6 @@
     `;
   }
 
-  // =========================================================================
-  // AUTHENTIFICATION (CONNEXION / INSCRIPTION SOBRE)
-  // =========================================================================
   async function initAuth() {
     const { data: { session } } = await db.auth.getSession();
     if (session && session.user) {
@@ -750,9 +772,6 @@
     };
   }
 
-  // =========================================================================
-  // CHARGEMENT DES DONNÉES & TEMPS RÉEL
-  // =========================================================================
   let realtimeSubscribed = false;
   function setupRealtime() {
     if (realtimeSubscribed) return;
@@ -829,9 +848,6 @@
     else if (activeTab === "profil") renderProfileTab();
   }
 
-  // =========================================================================
-  // ONGLET 1 : QUESTIONNAIRES
-  // =========================================================================
   function renderQuestionnairesTab() {
     const app = document.getElementById("app");
     const mainTemplates = templates.filter(t => !t.is_reply_only);
@@ -858,9 +874,6 @@
     app.innerHTML = html;
   }
 
-  // =========================================================================
-  // REMPLIR OU MODIFIER UNE RÉPONSE + CHOIX DES AMIS AUTORISÉS
-  // =========================================================================
   function openFillQuestionnaire(templateId, editSubmissionId = null, replyCtx = null) {
     const existingSub = editSubmissionId ? submissions.find(s => s.id === editSubmissionId) : null;
     const source = existingSub || templates.find(t => t.id === templateId);
@@ -978,7 +991,6 @@
       html += `</div>`;
     });
 
-    // Sélection des amis autorisés à voir la réponse
     html += `
       <div class="visibility-box">
         <div style="font-weight:800; font-size:15px; margin-bottom:4px;">Qui peut voir cette réponse ?</div>
@@ -1106,9 +1118,6 @@
     if (cb) { cb.checked = true; syncOptionStyles(qId); }
   }
 
-  // =========================================================================
-  // ONGLET 2 : RÉPONSES
-  // =========================================================================
   function renderReponsesTab() {
     const app = document.getElementById("app");
 
@@ -1281,9 +1290,6 @@
     document.getElementById("app").innerHTML = html;
   }
 
-  // =========================================================================
-  // CATÉGORIE CACHÉE : "RÉPONSE À LA RÉPONSE"
-  // =========================================================================
   function openReplyMenu(targetSubId, targetSummary) {
     pendingReplyContext = { id: targetSubId, summary: targetSummary };
 
@@ -1338,9 +1344,6 @@
     openFillQuestionnaire(templateId, null, pendingReplyContext);
   }
 
-  // =========================================================================
-  // ONGLET 4 : PROFIL, PHOTO DE PROFIL & AMIS
-  // =========================================================================
   function renderProfileTab() {
     const incomingReqs = friendships.filter(f => f.addressee_id === currentUser.id && f.status === "pending");
     const outgoingReqs = friendships.filter(f => f.requester_id === currentUser.id && f.status === "pending");
@@ -1516,9 +1519,6 @@
     await refreshAllData();
   }
 
-  // =========================================================================
-  // CRÉATEUR / ÉDITEUR DE QUESTIONNAIRES
-  // =========================================================================
   let builderDraft = null;
 
   function openBuilder(templateId = null, defaultReplyOnly = false) {
