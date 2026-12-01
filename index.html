@@ -441,6 +441,7 @@
       transition: transform 0.1s, box-shadow 0.2s;
     }
     .btn:active { transform: scale(0.98); }
+    .btn:disabled { opacity: 0.35; cursor: default; }
 
     .btn-neon {
       background: var(--neon);
@@ -923,7 +924,7 @@
     if (!currentUser) return;
 
     const [tplRes, subRes, frRes, profRes] = await Promise.all([
-      db.from("templates").select("*").order("created_at", { ascending: true }),
+      db.from("templates").select("*").order("sort_order", { ascending: true }).order("created_at", { ascending: true }),
       db.from("submissions").select("*").order("created_at", { ascending: false }),
       db.from("friendships").select("*"),
       db.from("profiles").select("*")
@@ -978,13 +979,19 @@
     }
 
     let html = "";
-    mainTemplates.forEach(tpl => {
+    mainTemplates.forEach((tpl, idx) => {
       const hasDesc = tpl.description && tpl.description.trim().length > 0;
+      const isFirst = idx === 0;
+      const isLast = idx === mainTemplates.length - 1;
       html += `
         <div class="card card-interactive" onclick="openFillQuestionnaire('${tpl.id}')">
-          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
-            <div style="font-size:18px; font-weight:800; color:var(--text);">${escapeHtml(tpl.title)}</div>
-            <button class="btn btn-outline btn-sm" onclick="event.stopPropagation(); openBuilder('${tpl.id}', false)">Éditer</button>
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+            <div style="font-size:18px; font-weight:800; color:var(--text); flex:1;">${escapeHtml(tpl.title)}</div>
+            <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;" onclick="event.stopPropagation();">
+              <button class="btn btn-outline btn-sm" title="Monter" ${isFirst ? "disabled" : ""} onclick="moveTemplateOrder('${tpl.id}', -1)">↑</button>
+              <button class="btn btn-outline btn-sm" title="Descendre" ${isLast ? "disabled" : ""} onclick="moveTemplateOrder('${tpl.id}', 1)">↓</button>
+              <button class="btn btn-outline btn-sm" onclick="openBuilder('${tpl.id}', false)">Éditer</button>
+            </div>
           </div>
           ${hasDesc ? `<p style="margin:8px 0 0; font-size:14px; color:var(--muted); line-height:1.45;">${escapeHtml(tpl.description)}</p>` : ""}
         </div>
@@ -992,6 +999,27 @@
     });
 
     app.innerHTML = html;
+  }
+
+  async function moveTemplateOrder(templateId, direction) {
+    const mainTemplates = templates.filter(t => !t.is_reply_only);
+    const idx = mainTemplates.findIndex(t => t.id === templateId);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= mainTemplates.length) return;
+
+    const [moved] = mainTemplates.splice(idx, 1);
+    mainTemplates.splice(targetIdx, 0, moved);
+
+    const updates = mainTemplates.map((t, i) => {
+      t.sort_order = i;
+      return db.from("templates").update({ sort_order: i }).eq("id", t.id);
+    });
+
+    const replyTemplates = templates.filter(t => t.is_reply_only);
+    templates = [...mainTemplates, ...replyTemplates];
+    renderQuestionnairesTab();
+
+    await Promise.all(updates);
   }
 
   function openFillQuestionnaire(templateId, editSubmissionId = null, replyCtx = null) {
@@ -1822,11 +1850,13 @@
       const existing = templates.find(t => t.id === templateId);
       if (existing) builderDraft = JSON.parse(JSON.stringify(existing));
     } else {
+      const maxOrder = templates.reduce((max, t) => Math.max(max, Number(t.sort_order) || 0), -1);
       builderDraft = {
         id: null,
         title: "",
         description: "",
         is_reply_only: defaultReplyOnly,
+        sort_order: maxOrder + 1,
         sections: [
           {
             id: "sec-" + Date.now(),
@@ -2019,6 +2049,7 @@
       if (error) return alert("Erreur : " + error.message);
     } else {
       payload.creator_id = currentUser.id;
+      payload.sort_order = builderDraft.sort_order ?? 0;
       const { data, error } = await db.from("templates").insert(payload).select().single();
       if (error) return alert("Erreur : " + error.message);
       savedId = data.id;
